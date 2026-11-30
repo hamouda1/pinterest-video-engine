@@ -89,6 +89,8 @@ def clean_tiktok_caption(raw_text: str, creator_username: str, niche_tag: str = 
         emoji = "🌿✨"
     elif any(w in niche_tag.lower() for w in ["gift", "jewelry", "wedding", "tee"]):
         emoji = "🎁✨"
+    elif any(w in niche_tag.lower() for w in ["laundry", "washer", "cleaning", "utility"]):
+        emoji = "🧺✨"
     elif "coffee" in niche_tag.lower():
         emoji = "☕✨"
     else:

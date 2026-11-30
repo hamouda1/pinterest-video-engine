@@ -55,6 +55,12 @@ ACTIVE_ACCOUNTS_CONFIG = [
         "board_id": "246642585782160372",
         "board_name": "Glass Skin Routines",
         "hashtag": "koreanskincare"
+    },
+    {
+        "account_id": "smartlaundryspaces",
+        "board_id": "234679899272022045",
+        "board_name": "Laundry Room Organization",
+        "hashtag": "laundryroomorganization"
     }
 ]
 
