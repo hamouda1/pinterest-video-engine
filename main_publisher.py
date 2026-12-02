@@ -140,10 +140,10 @@ def main():
     # 2. Load video queue in-memory
     queue = load_encrypted_json(queue_file, MASTER_KEY) or []
 
-    # 2.5 Auto-replenish queue for any active account up to 10 pending videos using Apify
-    TARGET_PENDING_PER_ACCOUNT = 10
+    # 2.5 Auto-replenish queue for any active account up to 30 pending videos using Apify
+    TARGET_PENDING_PER_ACCOUNT = 30
     REPLENISH_THRESHOLD = 3
-    apify_token = os.environ.get("APIFY_TOKEN")
+    apify_token = os.environ.get("APIFY_TOKEN") or os.environ.get("APIFY_TOKENS")
     if apify_token:
         existing_ids = {it.get("id") for it in queue}
         replenished_any = False
@@ -156,7 +156,7 @@ def main():
                 needed = TARGET_PENDING_PER_ACCOUNT - pending_count
                 print(f"🔍 Replenishing queue for @{acc_id}: {pending_count}/{TARGET_PENDING_PER_ACCOUNT} pending (threshold <= {REPLENISH_THRESHOLD}). Querying Apify for batch of {needed} videos (tag: #{cfg['hashtag']})...", flush=True)
                 try:
-                    discovered = search_trending_tiktok_videos(hashtag=cfg["hashtag"], max_items=needed, token=apify_token)
+                    discovered = search_trending_tiktok_videos(hashtag=cfg["hashtag"], max_items=needed)
                     added = 0
                     for vid in discovered:
                         if vid["id"] not in existing_ids:

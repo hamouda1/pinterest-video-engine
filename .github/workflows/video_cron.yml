@@ -35,6 +35,7 @@ jobs:
           VIDEO_VAULT_KEY: ${{ secrets.VIDEO_VAULT_KEY }}
           VAULT_PAT: ${{ secrets.VAULT_PAT }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          APIFY_TOKENS: ${{ secrets.APIFY_TOKENS }}
           VAULT_REPO: "hamouda1/pinterest-video-vault"
         run: |
           python main_publisher.py

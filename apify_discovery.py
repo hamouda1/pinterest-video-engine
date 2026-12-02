@@ -101,6 +101,28 @@ def clean_tiktok_caption(raw_text: str, creator_username: str, niche_tag: str = 
     full_desc = f"{clean_caption}\n\n{credit_line}\n\n{curation_line}"
     return full_desc[:500]
 
+def get_apify_tokens(token: str = None) -> List[str]:
+    """Collects and deduplicates Apify API tokens from arg, APIFY_TOKENS, and APIFY_TOKEN."""
+    raw = []
+    if token:
+        raw.append(token)
+    multi = os.environ.get("APIFY_TOKENS", "")
+    for part in multi.replace("\n", ",").split(","):
+        p = part.strip()
+        if p:
+            raw.append(p)
+    single = os.environ.get("APIFY_TOKEN", "").strip()
+    if single:
+        raw.append(single)
+    seen = set()
+    tokens = []
+    for t in raw:
+        if t not in seen:
+            seen.add(t)
+            tokens.append(t)
+    return tokens
+
+
 def search_trending_tiktok_videos(
     hashtag: str,
     max_items: int = 15,
@@ -108,11 +130,12 @@ def search_trending_tiktok_videos(
 ) -> List[Dict[str, Any]]:
     """
     Uses Apify TikTok Scraper actor to discover viral videos matching a hashtag.
+    Supports automatic rotation across multiple tokens in APIFY_TOKENS / APIFY_TOKEN.
     Returns a list of structured video items.
     """
-    api_token = token or os.environ.get("APIFY_TOKEN")
-    if not api_token:
-        print("   ⚠️ Notice: APIFY_TOKEN not configured. Skipping automated discovery.")
+    tokens = get_apify_tokens(token)
+    if not tokens:
+        print("   ⚠️ Notice: No APIFY_TOKEN / APIFY_TOKENS configured. Skipping automated discovery.")
         return []
 
     # Using the industry standard clockworks/free-tiktok-scraper actor
@@ -128,14 +151,29 @@ def search_trending_tiktok_videos(
         "shouldDownloadCovers": False
     }
 
-    headers = {"Authorization": f"Bearer {api_token}"}
+    raw_items = None
+    active_token = None
+    for idx, api_token in enumerate(tokens, 1):
+        headers = {"Authorization": f"Bearer {api_token}"}
+        try:
+            print(f"   🔍 Querying Apify (token #{idx}/{len(tokens)}) for #{clean_tag} viral videos (sampling {fetch_count})...", flush=True)
+            resp = requests.post(url, headers=headers, json=payload, timeout=90)
+            if resp.status_code in (402, 403, 429):
+                print(f"   ⚠️ Apify token #{idx} quota/limit hit ({resp.status_code}), rotating to next token...", flush=True)
+                continue
+            resp.raise_for_status()
+            raw_items = resp.json()
+            active_token = api_token
+            break
+        except Exception as e:
+            print(f"   ⚠️ Apify token #{idx} error ({clean_tag}): {e}", flush=True)
+            continue
+
+    if raw_items is None or not active_token:
+        print(f"   ❌ All {len(tokens)} Apify token(s) failed or exhausted for #{clean_tag}.", flush=True)
+        return []
 
     try:
-        print(f"   🔍 Querying Apify for #{clean_tag} viral videos (sampling {fetch_count})...", flush=True)
-        resp = requests.post(url, headers=headers, json=payload, timeout=90)
-        resp.raise_for_status()
-        raw_items = resp.json()
-
         # Prioritize organic audio, but retain all items (our audio sanitizer mutes commercial tracks safely)
         original_audio_items = [it for it in raw_items if is_original_audio(it)]
         other_audio_items = [it for it in raw_items if not is_original_audio(it)]
@@ -147,7 +185,7 @@ def search_trending_tiktok_videos(
         for it in selected_items:
             download_url = it.get("downloadAddr") or (it.get("mediaUrls", [None])[0] if it.get("mediaUrls") else None)
             if download_url and "token=" not in download_url:
-                download_url = f"{download_url}?token={api_token}"
+                download_url = f"{download_url}?token={active_token}"
 
             web_url = it.get("webVideoUrl")
             if not web_url and it.get("id"):
