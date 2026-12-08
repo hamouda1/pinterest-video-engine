@@ -1,0 +1,41 @@
+name: Verify Smart Laundry video credential
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-smart-laundry-video-access.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - env:
+          SMART_LAUNDRY_VIDEO_ACCESS: ${{ secrets.SMART_LAUNDRY_VIDEO_ACCESS }}
+        run: |
+          python3 - <<'PY'
+          import ast, json, os
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+          tree = ast.parse(Path("main_publisher.py").read_text(encoding="utf-8"))
+          node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "video_access_token")
+          scope = {"os": os}
+          exec(compile(ast.Module(body=[node], type_ignores=[]), "main_publisher.py", "exec"), scope)
+          choose = scope["video_access_token"]
+          token = choose("smartlaundryspaces", {})
+          if not token or choose("another-account", {"access_token":"local"}) != "local":
+              raise SystemExit("Scoped credential selection failed")
+          try:
+              req = Request("https://api.pinterest.com/v5/user_account", headers={"Authorization":"Bearer "+token})
+              with urlopen(req, timeout=15) as response:
+                  verified = json.load(response).get("username","").casefold() == "smartlaundryspaces"
+          except Exception:
+              raise SystemExit("Pinterest identity verification failed") from None
+          if not verified:
+              raise SystemExit("Unexpected Pinterest identity")
+          print("Verified Smart Laundry video credential; no Pinterest writes")
+          PY

@@ -64,6 +64,12 @@ ACTIVE_ACCOUNTS_CONFIG = [
     }
 ]
 
+def video_access_token(account_id, record):
+    if account_id.casefold() == "smartlaundryspaces":
+        return os.environ.get("SMART_LAUNDRY_VIDEO_ACCESS") or record.get("access_token")
+    return record.get("access_token")
+
+
 def get_vault_dir() -> Path:
     """Clones or resolves the private vault directory."""
     local_vault = Path(__file__).resolve().parent.parent / "pinterest-video-vault"
@@ -280,7 +286,7 @@ def main():
         acc_info = accounts.get(acc_id)
         if not acc_info:
             continue
-        token = acc_info.get("access_token")
+        token = video_access_token(acc_id, acc_info)
         if not token:
             continue
 
