@@ -1,0 +1,68 @@
+name: Compare video vault credentials without publication
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/token-comparison.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install cryptography
+      - name: Compare and verify seven account credentials in memory
+        env:
+          VIDEO_VAULT_KEY: ${{ secrets.VIDEO_VAULT_KEY }}
+          GH_TOKEN: ${{ secrets.VAULT_PAT }}
+          COMPARISON: ${{ secrets.PINTEREST_TOKEN_COMPARISON }}
+        run: |
+          python - <<'PY'
+          import base64, hashlib, hmac, json, os, subprocess
+          from urllib.request import Request, urlopen
+          from urllib.error import URLError
+          from vault_crypto import decrypt_bytes
+
+          try:
+              reference = json.loads(os.environ["COMPARISON"])
+              key = bytes.fromhex(reference["key"])
+              expected = reference["fingerprints"]
+              if len(key) != 32 or len(expected) != 7:
+                  raise ValueError("Unexpected comparison scope")
+              result = subprocess.run(
+                  ["gh","api","repos/hamouda1/pinterest-video-vault/contents/accounts_vault.json.enc","--jq",".content"],
+                  capture_output=True, check=True, timeout=20)
+              encrypted = base64.b64decode(result.stdout)
+              records = json.loads(decrypt_bytes(encrypted))["accounts"]
+              accounts = {name.casefold(): rec for name, rec in records.items()}
+              if len(accounts) != len(records):
+                  raise ValueError("Ambiguous account labels")
+          except Exception:
+              raise SystemExit("Could not read comparison inputs") from None
+          present = matched = verified = 0
+          for name, fingerprint in expected.items():
+              token = accounts.get(name, {}).get("access_token")
+              if not isinstance(token,str) or not token:
+                  continue
+              present += 1
+              actual = hmac.new(key, token.encode(), hashlib.sha256).hexdigest()
+              matched += hmac.compare_digest(actual, fingerprint)
+              try:
+                  req = Request("https://api.pinterest.com/v5/user_account", headers={"Authorization":"Bearer "+token})
+                  with urlopen(req, timeout=10) as response:
+                      profile = json.load(response)
+                      verified += profile.get("username","").casefold() == name
+              except (URLError, TimeoutError, ValueError, AttributeError):
+                  pass
+          print(json.dumps({"expected":len(expected),"present":present,"same_as_central":matched,"pinterest_identity_verified":verified,"writes":0}))
+          if verified != len(expected) or matched != len(expected):
+              raise SystemExit("Video credentials need reconciliation before rotation")
+          PY
