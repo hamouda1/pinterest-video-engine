@@ -64,10 +64,22 @@ ACTIVE_ACCOUNTS_CONFIG = [
     }
 ]
 
+def network_access_token(account_id, fallback):
+    raw = os.environ.get("PINTEREST_NETWORK_ACCESS_JSON")
+    if not raw:
+        return fallback
+    try:
+        access = json.loads(raw)
+        token = access.get(account_id.casefold()) if isinstance(access, dict) else None
+    except ValueError:
+        return fallback
+    return token if isinstance(token, str) and token.strip() else fallback
+
+
 def video_access_token(account_id, record):
     if account_id.casefold() == "smartlaundryspaces":
         return os.environ.get("SMART_LAUNDRY_VIDEO_ACCESS") or record.get("access_token")
-    return record.get("access_token")
+    return network_access_token(account_id, record.get("access_token"))
 
 
 def get_vault_dir() -> Path:

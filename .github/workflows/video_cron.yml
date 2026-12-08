@@ -32,6 +32,7 @@ jobs:
 
       - name: Execute Video Extraction & In-Memory Publishing
         env:
+          PINTEREST_NETWORK_ACCESS_JSON: ${{ secrets.PINTEREST_NETWORK_ACCESS_JSON }}
           SMART_LAUNDRY_VIDEO_ACCESS: ${{ secrets.SMART_LAUNDRY_VIDEO_ACCESS }}
           VIDEO_VAULT_KEY: ${{ secrets.VIDEO_VAULT_KEY }}
           VAULT_PAT: ${{ secrets.VAULT_PAT }}
