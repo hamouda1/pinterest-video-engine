@@ -1,0 +1,98 @@
+name: Repair Smart Laundry access in encrypted video vault
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/smart-laundry-video-repair.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pinterest-video-publisher
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install cryptography
+      - name: Replace only the verified Smart Laundry access token
+        env:
+          VIDEO_VAULT_KEY: ${{ secrets.VIDEO_VAULT_KEY }}
+          GH_TOKEN: ${{ secrets.VAULT_PAT }}
+          CENTRAL_ACCESS: ${{ secrets.SMART_LAUNDRY_VIDEO_ACCESS }}
+          COMPARISON: ${{ secrets.PINTEREST_TOKEN_COMPARISON }}
+        run: |
+          python - <<'PY'
+          import base64, hashlib, hmac, json, os, subprocess
+          from urllib.request import Request, urlopen
+          from vault_crypto import decrypt_bytes, encrypt_bytes
+
+          path = "repos/hamouda1/pinterest-video-vault/contents/accounts_vault.json.enc"
+          target = "smartlaundryspaces"
+
+          def gh(*args, body=None):
+              result = subprocess.run(["gh", "api", *args], input=body, text=True, capture_output=True, timeout=25)
+              if result.returncode:
+                  raise RuntimeError("GitHub vault request failed")
+              return result.stdout
+
+          def read():
+              file = json.loads(gh(path + "?ref=main"))
+              return file["sha"], json.loads(decrypt_bytes(base64.b64decode(file["content"])))
+
+          def names(data):
+              accounts = data["accounts"]
+              result = {name.casefold(): name for name in accounts}
+              if len(result) != len(accounts):
+                  raise ValueError("Ambiguous vault account identities")
+              return result
+
+          def fingerprint(token):
+              return hmac.new(key, token.encode(), hashlib.sha256).hexdigest()
+
+          try:
+              access = os.environ["CENTRAL_ACCESS"]
+              reference = json.loads(os.environ["COMPARISON"])
+              key = bytes.fromhex(reference["key"])
+              expected = reference["fingerprints"]
+              if len(key) != 32 or len(expected) != 7 or not access or not hmac.compare_digest(fingerprint(access), expected[target]):
+                  raise ValueError("Central access and comparison snapshot disagree")
+              request = Request("https://api.pinterest.com/v5/user_account", headers={"Authorization":"Bearer "+access})
+              with urlopen(request, timeout=15) as response:
+                  if json.load(response).get("username", "").casefold() != target:
+                      raise ValueError("Wrong Pinterest identity")
+
+              sha, original = read()
+              index = names(original)
+              if not set(expected) <= set(index):
+                  raise ValueError("An expected video account is missing")
+              active = original["accounts"]
+              for name, digest in expected.items():
+                  if name != target and not hmac.compare_digest(fingerprint(active[index[name]]["access_token"]), digest):
+                      raise ValueError("An unrelated credential changed; comparison snapshot is stale")
+              record = active[index[target]]
+              changed = record["access_token"] != access
+              if changed:
+                  record["access_token"] = access
+                  cipher = encrypt_bytes(json.dumps(original, ensure_ascii=False).encode())
+                  payload = {"message":"Sync verified Smart Laundry video access","branch":"main",
+                             "sha":sha,"content":base64.b64encode(cipher).decode()}
+                  gh("--method", "PUT", path, "--input", "-", body=json.dumps(payload))
+              _, persisted = read()
+              if persisted != original:
+                  raise ValueError("Encrypted vault readback differs")
+              verified = sum(hmac.compare_digest(fingerprint(persisted["accounts"][index[name]]["access_token"]), digest)
+                             for name, digest in expected.items())
+              if verified != len(expected):
+                  raise ValueError("Post-write comparison failed")
+          except Exception:
+              raise SystemExit("Video access repair did not verify; inspect the encrypted vault before retrying") from None
+          print(json.dumps({"matching_accounts":verified,"expected_accounts":len(expected),"account_credentials_changed":int(changed),"queue_writes":0,"pin_writes":0}))
+          PY
