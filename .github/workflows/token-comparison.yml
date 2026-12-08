@@ -48,13 +48,17 @@ jobs:
           except Exception:
               raise SystemExit("Could not read comparison inputs") from None
           present = matched = verified = 0
+          smart_laundry_matches = False
           for name, fingerprint in expected.items():
               token = accounts.get(name, {}).get("access_token")
               if not isinstance(token,str) or not token:
                   continue
               present += 1
               actual = hmac.new(key, token.encode(), hashlib.sha256).hexdigest()
-              matched += hmac.compare_digest(actual, fingerprint)
+              same = hmac.compare_digest(actual, fingerprint)
+              matched += same
+              if name == "smartlaundryspaces":
+                  smart_laundry_matches = same
               try:
                   req = Request("https://api.pinterest.com/v5/user_account", headers={"Authorization":"Bearer "+token})
                   with urlopen(req, timeout=10) as response:
@@ -62,7 +66,7 @@ jobs:
                       verified += profile.get("username","").casefold() == name
               except (URLError, TimeoutError, ValueError, AttributeError):
                   pass
-          print(json.dumps({"expected":len(expected),"present":present,"same_as_central":matched,"pinterest_identity_verified":verified,"writes":0}))
+          print(json.dumps({"expected":len(expected),"present":present,"same_as_central":matched,"smart_laundry_matches":smart_laundry_matches,"pinterest_identity_verified":verified,"writes":0}))
           if verified != len(expected) or matched != len(expected):
               raise SystemExit("Video credentials need reconciliation before rotation")
           PY
