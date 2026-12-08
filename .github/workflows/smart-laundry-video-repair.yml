@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pinterest-video-publisher
+  group: smart-laundry-video-repair-guarded
   cancel-in-progress: false
 jobs:
   repair:
@@ -31,6 +31,7 @@ jobs:
         run: |
           python - <<'PY'
           import base64, hashlib, hmac, json, os, subprocess
+          from datetime import datetime, timezone
           from urllib.request import Request, urlopen
           from vault_crypto import decrypt_bytes, encrypt_bytes
 
@@ -42,6 +43,24 @@ jobs:
               if result.returncode:
                   raise RuntimeError("GitHub vault request failed")
               return result.stdout
+
+          def relay_window():
+              run_list = json.loads(gh("repos/hamouda1/pinterest-video-engine/actions/workflows/video_cron.yml/runs?status=in_progress&per_page=10"))
+              active = run_list["workflow_runs"]
+              if len(active) != 1:
+                  raise ValueError("Exactly one publisher must hold the publication lock")
+              jobs = json.loads(gh("repos/hamouda1/pinterest-video-engine/actions/runs/" + str(active[0]["id"]) + "/jobs"))["jobs"]
+              if len(jobs) != 1:
+                  raise ValueError("Unexpected publisher job shape")
+              steps = {step["name"]:step for step in jobs[0]["steps"]}
+              publishing = steps["Execute Video Extraction & In-Memory Publishing"]
+              relay = steps["Autonomous Relay to Next Publishing Cycle"]
+              if publishing["status"] != "completed" or relay["status"] != "in_progress":
+                  raise ValueError("Publisher is not safely in the relay sleep")
+              start = datetime.fromisoformat(relay["started_at"].replace("Z","+00:00"))
+              age = (datetime.now(timezone.utc) - start).total_seconds()
+              if not 0 <= age <= 720:
+                  raise ValueError("Insufficient time remains before the next publishing cycle")
 
           def read():
               file = json.loads(gh(path + "?ref=main"))
@@ -84,6 +103,7 @@ jobs:
                   cipher = encrypt_bytes(json.dumps(original, ensure_ascii=False).encode())
                   payload = {"message":"Sync verified Smart Laundry video access","branch":"main",
                              "sha":sha,"content":base64.b64encode(cipher).decode()}
+                  relay_window()
                   gh("--method", "PUT", path, "--input", "-", body=json.dumps(payload))
               _, persisted = read()
               if persisted != original:
